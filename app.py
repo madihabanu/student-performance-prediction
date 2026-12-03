@@ -1,6 +1,8 @@
 import streamlit as st
 import pandas as pd
 from pathlib import Path
+from eda_tab import render_eda_tab
+import joblib
 
 DATA_DIR = Path(__file__).parent / "dataset"
 
@@ -8,10 +10,13 @@ DATA_DIR = Path(__file__).parent / "dataset"
 def load_semester_data():
     return pd.read_csv(DATA_DIR / "semester_results_clean.csv")
 
+@st.cache_resource
+def load_model():
+    return joblib.load(Path(__file__).parent / "Models" / "model.pkl")
 semester_df = load_semester_data()
 
 SCORE = {"FCD": 3, "FC": 2, "SC": 1, "Fail": 0}
-
+GROUP_LETTER = {"Doing well": "A", "Needs attention": "B", "Needs support": "C"}
 
 def get_group(scores):
     if min(scores) == 0:
@@ -144,11 +149,43 @@ if page == "Overview":
         )
         
 elif page == "EDA":
-    st.header("EDA")
-    st.write("Charts will go here.")
+    render_eda_tab(DATA_DIR / "semester_results_clean.csv")
+
 elif page == "Model Results":
     st.header("Model Results")
-    st.write("Model scores will go here.")
+    st.caption("Tested on unseen batches (2024 and 2025). This is an estimate, not a guarantee.")
+
+    metrics_path = Path(__file__).parent / "Models" / "metrics.csv"
+
+    if metrics_path.exists():
+        metrics = pd.read_csv(metrics_path)
+
+        best = metrics[metrics["model"] == "Logistic Regression"].iloc[0]
+
+        st.subheader("Chosen model: Logistic Regression")
+
+        c1, c2, c3 = st.columns(3)
+        c1.metric("Fails caught", f"{best['caught']} of {best['caught'] + best['missed']}")
+        c2.metric("Fail recall", f"{best['fail_recall']:.0%}")
+        c3.metric("Fail precision", f"{best['fail_precision']:.0%}")
+
+        st.subheader("What happened on the test batches")
+        matrix = pd.DataFrame(
+            [
+                [int(best["correct_passes"]), int(best["false_alarms"])],
+                [int(best["missed"]), int(best["caught"])],
+            ],
+            index=["Really passed", "Really failed"],
+            columns=["Predicted pass", "Predicted fail"],
+        )
+        st.table(matrix)
+        st.caption("Logistic Regression on 211 unseen records from batches 2024 and 2025.")
+
+        st.subheader("Model comparison")
+        st.dataframe(metrics, hide_index=True)
+    else:
+        st.info("The model has not been trained yet. Results will appear here once Models/metrics.csv is added.")
+        
 else:
     st.header("Predict")
     st.caption("This is an estimate, not a guarantee.")
@@ -157,21 +194,43 @@ else:
     st.write(f"Enter the results for semesters 1 to {target - 1}:")
 
     with st.form("predict_form"):
-        history = []
+        results = []
+        percentages = []
+
         for i in range(1, target):
-            choice = st.selectbox(f"Semester {i} result", ["FCD", "FC", "SC", "Fail"], key=f"sem_{i}")
-            history.append(choice)
+            col1, col2 = st.columns(2)
+            results.append(
+                col1.selectbox(f"Semester {i} result", ["FCD", "FC", "SC", "Fail"], key=f"res_{i}")
+            )
+            percentages.append(
+                col2.number_input(f"Semester {i} percentage", min_value=0.0, max_value=100.0,
+                                  value=60.0, step=0.5, key=f"pct_{i}")
+            )
+
+        last_failed = st.number_input(
+            f"Subjects failed in semester {target - 1} (most recent semester only)",
+            min_value=0, max_value=10, value=0, step=1, key="failed_last"
+        )
+
         submitted = st.form_submit_button("Predict")
 
     if submitted:
-        scores = [SCORE[h] for h in history]
-        average = sum(scores) / len(scores)
-        risk = (3 - average) / 3
+        features = {
+            "target_sem": target,
+            "n_prev_sems": target - 1,
+            "prev_pct": percentages[-1],
+            "prev_score": SCORE[results[-1]],
+            "prev_failed_subjects": last_failed,
+            "avg_prev_pct": sum(percentages) / len(percentages),
+            "min_prev_pct": min(percentages),
+            "prev_fail_count": results.count("Fail"),
+        }
+        st.write("Numbers the model will receive:")
+        st.dataframe(pd.DataFrame([features]), hide_index=True)
+        scores = [SCORE[r] for r in results]
         group = get_group(scores)
 
         st.subheader(f"This student belongs to Group {GROUP_LETTER[group]}: {group}")
-        st.metric(f"Estimated risk of failing semester {target}", f"{risk:.0%}")
-        st.progress(risk)
 
         if group == "Needs support":
             st.error("This student may need early help, such as mentoring or extra classes.")
@@ -180,4 +239,10 @@ else:
         else:
             st.success("This student is doing well. No special action needed.")
 
-        st.caption("Groups and risk are estimates to help teachers give support. They are not a judgment of the student.")
+        st.caption("Groups are estimates to help teachers give support. They are not a judgment of the student.")
+        model = load_model()
+        X = pd.DataFrame([features])[list(model.feature_names_in_)]
+        risk = model.predict_proba(X)[0, 1]
+
+        st.metric(f"Estimated risk of failing semester {target}", f"{risk:.0%}")
+        st.progress(float(risk))

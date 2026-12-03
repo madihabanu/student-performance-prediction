@@ -1,0 +1,3 @@
+model,accuracy,fail_precision,fail_recall,fail_f1,auc,caught,missed,false_alarms,correct_passes
+Logistic Regression,0.8,0.44,0.72,0.55,0.85,26,10,33,142
+Random Forest,0.8,0.44,0.58,0.5,0.8,21,15,27,148
