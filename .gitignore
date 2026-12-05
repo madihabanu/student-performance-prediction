@@ -23,5 +23,5 @@ Thumbs.db
 *.tmp
 *.log
 
-# Python virtual environment
-.venv/
+*.xlsx
+dataset/
