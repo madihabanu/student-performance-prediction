@@ -29,7 +29,7 @@ def get_group(scores):
 
 st.title("Student Performance Prediction")
 
-page = st.sidebar.radio("Go to", ["Overview", "EDA", "Model Results", "Predict"])
+page = st.sidebar.radio("Go to", ["Overview", "EDA", "Model Results", "Predict","Batch Prediction"])
 
 if page == "Overview":
     st.header("Overview")
@@ -185,7 +185,107 @@ elif page == "Model Results":
         st.dataframe(metrics, hide_index=True)
     else:
         st.info("The model has not been trained yet. Results will appear here once Models/metrics.csv is added.")
-        
+
+
+elif page == "Batch Prediction":
+    st.header("Batch Prediction")
+    st.caption("Upload results for a whole batch to see who may be at risk. This is an estimate, not a guarantee.")
+
+    template = pd.DataFrame({
+        "student_id": ["2022_001", "2022_001", "2022_002", "2022_002"],
+        "semester_no": [1, 2, 1, 2],
+        "result": ["Fail", "FCD", "FC", "SC"],
+        "percentage": [62.5, 70.0, 68.0, 55.0],
+        "failed_subjects": [1, 0, 0, 0],
+    })
+
+    st.download_button(
+        label="Download CSV template",
+        data=template.to_csv(index=False).encode("utf-8"),
+        file_name="batch_template.csv",
+        mime="text/csv",
+    )
+
+    st.write("Use anonymized student IDs only. Do not upload names or USNs.")
+    uploaded = st.file_uploader("Upload batch CSV", type="csv")
+
+    if uploaded is not None:
+        batch_df = pd.read_csv(uploaded)
+
+        required = ["student_id", "semester_no", "result", "percentage", "failed_subjects"]
+        missing = [c for c in required if c not in batch_df.columns]
+
+        private_words = ["name", "usn"]
+        private_cols = [
+            c for c in batch_df.columns
+            if any(word in c.lower() for word in private_words)
+        ]
+
+        if private_cols:
+            st.error(f"This file has columns that may hold private data: {private_cols}. Remove them and upload again.")
+        elif missing:
+            st.error(f"Missing columns: {missing}. Please use the template.")
+        else:
+            st.success(f"File accepted: {batch_df['student_id'].nunique()} students, {len(batch_df)} rows.")
+            st.write("Preview of your file (first 5 rows):")            
+            st.dataframe(batch_df.head(), hide_index=True)
+            for col in ["percentage", "failed_subjects"]:
+                batch_df[col] = pd.to_numeric(batch_df[col], errors="coerce")
+
+            batch_df["result"] = batch_df["result"].astype(str).str.strip().str.upper()
+            score_map = {"FCD": 3, "FC": 2, "SC": 1, "PASS": 1, "FAIL": 0}
+            batch_df["score"] = batch_df["result"].map(score_map)
+
+            rows = []
+            for student, g in batch_df.groupby("student_id"):
+                g = g.sort_values("semester_no")
+                last = g.iloc[-1]
+                target = int(last["semester_no"]) + 1
+
+                if target > 8 or g["score"].isna().any():
+                    continue
+
+                rows.append({
+                    "student_id": student,
+                    "target_sem": target,
+                    "n_prev_sems": len(g),
+                    "prev_pct": last["percentage"],
+                    "prev_score": last["score"],
+                    "prev_failed_subjects": last["failed_subjects"],
+                    "avg_prev_pct": g["percentage"].mean(),
+                    "min_prev_pct": g["percentage"].min(),
+                    "prev_fail_count": (g["result"] == "FAIL").sum(),
+                })
+
+            features_df = pd.DataFrame(rows)
+            st.write("Numbers the model will receive:")
+            st.dataframe(features_df, hide_index=True)
+            features_df = features_df.dropna()
+
+            if features_df.empty:
+                st.warning("No students could be predicted. Check the results and percentages in your file.")
+            else:
+                model = load_model()
+                X = features_df[list(model.feature_names_in_)]
+                features_df["risk"] = model.predict_proba(X)[:, 1]
+
+                ranked = features_df[["student_id", "target_sem", "risk"]].copy()
+                ranked["risk"] = (ranked["risk"] * 100).round(0)
+                ranked = ranked.sort_values("risk", ascending=False)
+                ranked = ranked.rename(columns={
+                    "target_sem": "Predicting semester",
+                    "risk": "Estimated risk (%)",
+                })
+
+                st.subheader("Students ranked by estimated risk")
+                st.dataframe(ranked, hide_index=True)
+                st.caption("Highest risk first. This is an estimate, not a guarantee.")
+                st.download_button(
+                    label="Download risk list",
+                    data=ranked.to_csv(index=False).encode("utf-8"),
+                    file_name="risk_list.csv",
+                    mime="text/csv",
+                )
 else:
     st.header("Predict")
     st.caption("This is an estimate, not a guarantee.")
