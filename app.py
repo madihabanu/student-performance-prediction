@@ -26,6 +26,11 @@ def get_group(scores):
     else:
         return "Needs attention"
 
+def show_result_legend():
+    st.caption(
+        "**FCD** = First Class with Distinction · **FC** = First Class · "
+        "**SC** = Second Class · **Fail** = failed at least one subject"
+    )
 
 st.title("Student Performance Prediction")
 
@@ -81,6 +86,7 @@ if page == "Overview":
         x_label="Result Category",
         y_label="Number of Records"
  )
+    show_result_legend()
 
     st.subheader("Student Academic Records")
 
@@ -147,6 +153,13 @@ if page == "Overview":
             file_name="filtered_student_records.csv",
             mime="text/csv"
         )
+    with st.expander("Future scope"):
+        st.markdown(
+            "- Department-wide upload with mentor filters\n"
+            "- Models trained for each department\n"
+            "- Teacher login and access by role\n"
+            "- Database storage and yearly retraining"
+        )
         
 elif page == "EDA":
     render_eda_tab(DATA_DIR / "semester_results_clean.csv")
@@ -189,7 +202,8 @@ elif page == "Model Results":
 
 elif page == "Batch Prediction":
     st.header("Batch Prediction")
-    st.caption("Upload results for a whole batch to see who may be at risk. This is an estimate, not a guarantee.")
+    st.caption("Upload results for a department or batch so mentors can check the students most at risk first. This is an estimate, not a guarantee.")
+    st.info("The model was trained on CS&E (Data Science) results. For other departments, treat the risk as a rough guide only.")
 
     template = pd.DataFrame({
         "student_id": ["2022_001", "2022_001", "2022_002", "2022_002"],
@@ -205,12 +219,12 @@ elif page == "Batch Prediction":
         file_name="batch_template.csv",
         mime="text/csv",
     )
-
-    st.write("Use anonymized student IDs only. Do not upload names or USNs.")
+    show_result_legend()
     uploaded = st.file_uploader("Upload batch CSV", type="csv")
 
     if uploaded is not None:
-        batch_df = pd.read_csv(uploaded)
+        batch_df = pd.read_csv(uploaded, encoding="utf-8-sig")
+        batch_df.columns = batch_df.columns.str.strip().str.lower()
 
         required = ["student_id", "semester_no", "result", "percentage", "failed_subjects"]
         missing = [c for c in required if c not in batch_df.columns]
@@ -224,7 +238,7 @@ elif page == "Batch Prediction":
         if private_cols:
             st.error(f"This file has columns that may hold private data: {private_cols}. Remove them and upload again.")
         elif missing:
-            st.error(f"Missing columns: {missing}. Please use the template.")
+                        st.error(f"Missing columns: {missing}. Columns found in your file: {list(batch_df.columns)}. Please use the template.")
         else:
             st.success(f"File accepted: {batch_df['student_id'].nunique()} students, {len(batch_df)} rows.")
             st.write("Preview of your file (first 5 rows):")            
@@ -237,12 +251,20 @@ elif page == "Batch Prediction":
             batch_df["score"] = batch_df["result"].map(score_map)
 
             rows = []
+            skipped = []
             for student, g in batch_df.groupby("student_id"):
                 g = g.sort_values("semester_no")
                 last = g.iloc[-1]
                 target = int(last["semester_no"]) + 1
 
-                if target > 8 or g["score"].isna().any():
+                if target > 8:
+                    skipped.append({"student_id": student, "reason": "Already finished semester 8"})
+                    continue
+                if g["score"].isna().any():
+                    skipped.append({"student_id": student, "reason": "A result is not FCD, FC, SC, Pass or Fail"})
+                    continue
+                if g["percentage"].isna().any() or pd.isna(last["failed_subjects"]):
+                    skipped.append({"student_id": student, "reason": "A percentage or failed-subjects value is missing"})
                     continue
 
                 rows.append({
@@ -257,35 +279,9 @@ elif page == "Batch Prediction":
                     "prev_fail_count": (g["result"] == "FAIL").sum(),
                 })
 
-            features_df = pd.DataFrame(rows)
-            st.write("Numbers the model will receive:")
-            st.dataframe(features_df, hide_index=True)
-            features_df = features_df.dropna()
-
-            if features_df.empty:
-                st.warning("No students could be predicted. Check the results and percentages in your file.")
-            else:
-                model = load_model()
-                X = features_df[list(model.feature_names_in_)]
-                features_df["risk"] = model.predict_proba(X)[:, 1]
-
-                ranked = features_df[["student_id", "target_sem", "risk"]].copy()
-                ranked["risk"] = (ranked["risk"] * 100).round(0)
-                ranked = ranked.sort_values("risk", ascending=False)
-                ranked = ranked.rename(columns={
-                    "target_sem": "Predicting semester",
-                    "risk": "Estimated risk (%)",
-                })
-
-                st.subheader("Students ranked by estimated risk")
-                st.dataframe(ranked, hide_index=True)
-                st.caption("Highest risk first. This is an estimate, not a guarantee.")
-                st.download_button(
-                    label="Download risk list",
-                    data=ranked.to_csv(index=False).encode("utf-8"),
-                    file_name="risk_list.csv",
-                    mime="text/csv",
-                )
+            if skipped:
+                st.warning(f"{len(skipped)} student(s) could not be predicted and are not in the ranked list.")
+                st.dataframe(pd.DataFrame(skipped), hide_index=True)
 else:
     st.header("Predict")
     st.caption("This is an estimate, not a guarantee.")
@@ -312,8 +308,20 @@ else:
             min_value=0, max_value=10, value=0, step=1, key="failed_last"
         )
 
+        show_result_legend()
+
         submitted = st.form_submit_button("Predict")
 
+        last_result = results[-1]
+
+        if last_result == "Fail" and last_failed == 0:
+            st.warning("The last semester is marked Fail, but 0 failed subjects were entered. Please correct one of them.")
+            st.stop()
+
+        if last_result != "Fail" and last_failed > 0:
+            st.warning("Failed subjects were entered, but the last semester is not marked Fail. A student who fails any subject is marked Fail. Please correct one of them.")
+            st.stop()
+            
     if submitted:
         features = {
             "target_sem": target,
