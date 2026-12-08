@@ -4,6 +4,8 @@ from pathlib import Path
 from eda_tab import render_eda_tab
 import joblib
 
+st.set_page_config(page_title="Student Performance Prediction", layout="wide")
+
 DATA_DIR = Path(__file__).parent / "dataset"
 
 @st.cache_data
@@ -14,6 +16,11 @@ def load_semester_data():
 def load_model():
     return joblib.load(Path(__file__).parent / "Models" / "model.pkl")
 semester_df = load_semester_data()
+
+def load_css(file_name):
+    css = (Path(__file__).parent / file_name).read_text(encoding="utf-8")
+    st.markdown(f"<style>{css}</style>", unsafe_allow_html=True)
+load_css("styles.css")
 
 SCORE = {"FCD": 3, "FC": 2, "SC": 1, "Fail": 0}
 GROUP_LETTER = {"Doing well": "A", "Needs attention": "B", "Needs support": "C"}
@@ -34,7 +41,18 @@ def show_result_legend():
 
 st.title("Student Performance Prediction")
 
-page = st.sidebar.radio("Go to", ["Overview", "EDA", "Model Results", "Predict","Batch Prediction"])
+LOGO_PATH = Path(__file__).parent / "assets" / "mitlogo.png"
+
+if LOGO_PATH.exists():
+    st.sidebar.image(str(LOGO_PATH), width=120,output_format="PNG")
+
+st.sidebar.markdown(
+    "<div class='college-name'>MIT Mysore</div>"
+    "<div class='college-dept'>Department of CSE (Data Science)</div>",
+    unsafe_allow_html=True,
+)
+
+page = st.sidebar.radio("", ["Overview", "EDA", "Model Results", "Predict","Batch Prediction"])
 
 if page == "Overview":
     st.header("Overview")
