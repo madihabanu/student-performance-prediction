@@ -1,0 +1,224 @@
+#Overview page
+
+It's the first page a teacher sees, and it answers one question: 
+"How is this batch doing overall?"
+
+-What it contains
+
+1. Three number boxes
+Total Students: how many different students are in the data (250).
+Students At-Risk: how many of them have failed at least one semester.
+At-Risk Percentage: that count as a share of all students.
+
+2. A bar chart of results
+It shows how many semester records got FCD, FC, SC and Fail. One student appears several times, once per semester, so this counts records, not students.
+
+3. "View All Records" (a collapsible section)
+Search by student ID.
+Filter by semester.
+Filter by result.
+A table of the matching rows, with a line like "Showing 40 of 1,225 records".
+A button to download the filtered table as a CSV.
+
+-What it's helpful for
+
+Quick picture: in 30 seconds a teacher sees the size of the batch and how many students have struggled.
+Looking up one student: type the ID and see all their semesters.
+Finding groups: for example, filter semester 3 + Fail to see who failed that semester.
+Sharing a list: download a filtered list for a meeting.
+
+-One thing to understand clearly
+"At-Risk" on this page means has already failed at least once. 
+It looks at the past. 
+It is not the model's prediction, which lives on the Predict and Batch Prediction pages and looks at the future. 
+If your guide asks, this is the difference to explain.
+
+#Exploratory Data Analysis (EDA) Page
+
+Mostly for your project, 
+partly for teachers. 
+It started as the team's analysis, so some parts are for you and some are useful for staff.
+
+1.Mainly for the project :
+Data quality (missing values, duplicates, raw vs cleaned size): this shows the examiner the data was checked and cleaned. A teacher doesn't need it.
+Records per batch and semester heatmap: this shows how much data you have. It's useful when you explain the model's limits.
+Correlation heatmap: a technical chart. Teachers rarely use it, but it supports your report.
+
+2.Useful for teachers and the HOD :
+Result distribution and pass/fail: how a batch is doing overall.
+Average percentage by semester: which semesters are hardest. A dip in one semester can point to a difficult subject or a tough paper.
+Average percentage by batch: whether a batch is weaker or stronger than others.
+Failed subjects vs percentage: shows that students with more backlogs score lower, which is why early help matters.
+
+#Model Results page
+
+-Logistic Regression and Random Forest
+
+Both are ways of teaching a computer to answer a yes/no question from examples. 
+Your question: "Will this student fail the next semester?"
+
+It answers one question: 
+"Can we trust the predictions, and how much?
+
+-Logistic Regression
+
+Idea: give every input a weight, add them up, and turn the total into a probability.
+
+Think of a teacher's mental checklist:
+
+Low average percentage pushes risk up
+An earlier failed semester pushes risk up
+A high last-semester score pushes risk down
+
+The model learns how strongly each factor pushes, from your 761 training rows. 
+For a new student it adds up the pushes and gives a number between 0 and 1, 
+which you see as the risk percentage.
+
+-Weak spot: it assumes each factor pushes in a straight line. 
+It can't naturally learn rules like "only dangerous if the average is low AND the last semester was bad."
+
+-Random Forest
+
+Idea: build many decision trees and let them vote.
+
+A decision tree is a flowchart of yes/no questions:
+Is the average below 55? If yes, ask: did the student fail before? And so on.
+One tree can be fooled by quirks in the data. A forest builds 200 trees (n_estimators=200), each seeing slightly different data, and takes the vote. Many different opinions averaged together are usually more reliable than one.
+
+Strength: it can learn complicated rules and combinations.
+
+-Weak spots:
+It needs more data to show its strength, and yours is small.
+It's harder to explain, since 200 flowcharts can't be summarised in a sentence.
+It can fit the training batches too closely, which hurts on new batches.
+
+-Why logistic Regression suits our project:
+Simple and fast, and it works with small data like yours (972 rows).
+Easy to explain: "each input has a weight."
+
+-What it contains
+1. Three number boxes for the chosen model (Logistic Regression)
+
+Fails caught: 26 of 36. Of the students who really failed, the model flagged 26.
+Fail recall: 72%. The same thing as a percentage (26 ÷ 36).
+Fail precision: 44%. Of the students the model flagged, 44% really failed. The rest were false alarms.
+
+2. The confusion matrix (a 2×2 grid)
+
+3. A comparison table
+Logistic Regression vs Random Forest, with accuracy, precision, recall, F1 and AUC. Logistic Regression caught more fails (26 vs 21) and ranked students better (AUC 0.85 vs 0.80).
+
+4. A caption
+It says the results come from unseen batches (2024 and 2025) and that this is an estimate, not a guarantee.
+
+How it's helpful teachers:
+It tells them how much to rely on the risk list. The model finds about 7 in 10 students who will fail, but over half of the flagged students won't fail.
+It shows the model should guide who to talk to first, not decide anything about a student.
+
+Q. Which model would be preferred if the dataset grew to around 10,000 records?
+With a small dataset (972 records), the simple Logistic Regression outperformed Random Forest, 
+catching 26 of 36 failing students against 21. With about 10,000 records, there would be enough failing students for complex models to learn real patterns, 
+so Random Forest and Gradient Boosting should be re-tested against Logistic Regression. 
+The final choice should be made on unseen batches using fail recall, precision and AUC, 
+not on algorithm complexity. If the gain is small, Logistic Regression is still preferred because it is easier to explain to teachers.
+
+#Predict page
+
+It answers one question: "How likely is this one student to fail the next semester?"
+
+-What it contains
+
+1. Semester selector
+The teacher picks which semester to predict (2 to 8). The form then asks for all earlier semesters.
+
+2. The form
+
+For each earlier semester: the result (FCD, FC, SC, Fail) and the percentage.
+One extra box: subjects failed in the most recent semester only, because that is the only failed-subject count the model uses.
+A Predict button. Nothing runs until it is clicked.
+
+3. The output
+
+A table of the 8 numbers the model receives, calculated from the answers (averages, lowest percentage, number of failed semesters and so on).
+A group: A (Doing well), B (Needs attention) or C (Needs support), with a green, yellow or red message.
+An estimated risk % for the chosen semester, with a progress bar.
+A caption saying this is an estimate, not a judgment of the student.
+What it's helpful for
+A mentor or counsellor checking one student in a meeting.
+"What if" checks: change a percentage from 70 to 45 and watch the risk go up.
+Showing teachers why a student is flagged, since the 8 numbers are visible.
+
+The two outputs are different
+
+-Group (A/B/C)	
+A simple rule on past results	
+does not use percentage
+Good for Quiqk, easy-to-explain label	
+
+-Risk %
+The trained model
+uses percentage for analysis
+goof for Ranking and finer detail
+
+So two students can both be in Group B but have very different risk %, 
+because the model also sees their marks.
+
+-Things to be honest about
+The risk % runs higher than the real fail rate, because the model was trained with balanced class weights. Use it to compare students, not as an exact chance.
+Precision is 44%, so many flagged students won't actually fail.
+The form allows "Fail" with 0 failed subjects, which contradicts itself. We should add a small warning for that in the final touches.
+
+#Batch Prediction page
+
+It answers one question: 
+"In this department or batch, 
+which students should mentors check first?"
+
+-What it contains
+
+1. Heading, caption and a blue notice
+The caption says the page works for a department or a batch. The notice says the model was trained on CS&E (Data Science) results, so the risk is only a rough guide for other departments.
+
+2. A CSV template button
+It downloads a sample file with five columns: student_id, semester_no, result, percentage, failed_subjects. The file has one row per student per semester.
+
+3. An upload box with checks
+It accepts CSV files only.
+It tolerates files re-saved in Excel (invisible markers, spaces and capital letters in headers).
+It rejects any file with a column containing "name" or "usn", to protect privacy.
+If columns are missing, it names them and shows which columns it found.
+
+4. Two tables after a good upload
+A preview of your file (first 5 rows).
+The 8 numbers the model receives, one row per student.
+
+5. A yellow warning for skipped students
+Anyone who can't be predicted is listed with a reason: already finished semester 8, an unknown result word, or a missing percentage or failed-subjects value.
+
+6. The ranked risk list
+Every predicted student with the semester being predicted and an estimated risk %, highest first.
+
+7. A download button
+The ranked list as risk_list.csv, with anonymized IDs only.
+
+What it's helpful for
+Prioritising help: a mentor with many mentees sees at once who needs attention first.
+Start-of-semester planning: upload results so far and decide on mentoring or extra classes.
+Catching bad data: the checks and the skipped list make sure no student quietly disappears.
+Sharing: download the list for a department meeting.
+How it works behind the screen
+
+For each student, the app takes their latest semester in the file and predicts the next one. 
+It then builds the same 8 inputs as the Predict page (last percentage, average, lowest percentage, number of failed semesters and so on), 
+gives them to the saved model, 
+and sorts by risk. 
+It's the Predict page repeated for every student.
+
+-Things to be honest about
+All earlier semesters are needed. The model uses averages and counts across them, so a file with only the current semester gives weaker results.
+The risk % is for ranking. Precision is 44%, so many flagged students won't actually fail. The list says who to check first, not who will fail.
+Other departments: the model has only seen CS&E data, which is why the notice is on the page.
+No login yet: anyone who opens the app can upload a file, so mentor-only views are future scope.
+For your viva
+
+"Batch Prediction lets a teacher upload results for a department or batch and get every student ranked by estimated risk of failing the next semester. The file is checked first, and uploads with names or USNs are rejected. Students who can't be predicted are listed with the reason, so nobody is silently left out."
