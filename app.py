@@ -256,11 +256,12 @@ elif page == "Batch Prediction":
         if private_cols:
             st.error(f"This file has columns that may hold private data: {private_cols}. Remove them and upload again.")
         elif missing:
-                        st.error(f"Missing columns: {missing}. Columns found in your file: {list(batch_df.columns)}. Please use the template.")
+            st.error(f"Missing columns: {missing}. Columns found in your file: {list(batch_df.columns)}. Please use the template.")
         else:
             st.success(f"File accepted: {batch_df['student_id'].nunique()} students, {len(batch_df)} rows.")
-            st.write("Preview of your file (first 5 rows):")            
+            st.write("Preview of your file (first 5 rows):")
             st.dataframe(batch_df.head(), hide_index=True)
+
             for col in ["percentage", "failed_subjects"]:
                 batch_df[col] = pd.to_numeric(batch_df[col], errors="coerce")
 
@@ -295,11 +296,73 @@ elif page == "Batch Prediction":
                     "avg_prev_pct": g["percentage"].mean(),
                     "min_prev_pct": g["percentage"].min(),
                     "prev_fail_count": (g["result"] == "FAIL").sum(),
+                    "group": get_group(g["score"].tolist()),
                 })
 
             if skipped:
                 st.warning(f"{len(skipped)} student(s) could not be predicted and are not in the ranked list.")
                 st.dataframe(pd.DataFrame(skipped), hide_index=True)
+
+            features_df = pd.DataFrame(rows)
+
+            if features_df.empty:
+                st.warning("No students could be predicted. Check the results and percentages in your file.")
+            else:
+                features_df = features_df.dropna()
+
+                with st.expander("Numbers the model will receive"):
+                    st.dataframe(features_df, hide_index=True)
+
+                model = load_model()
+                X = features_df[list(model.feature_names_in_)]
+                features_df["risk"] = model.predict_proba(X)[:, 1]
+
+                ranked = features_df[["student_id", "target_sem", "group", "risk"]].copy()
+                ranked["group"] = ranked["group"].map(lambda x: f"{GROUP_LETTER[x]} - {x}")
+                ranked["risk"] = (ranked["risk"] * 100).round(0)
+                ranked = ranked.sort_values("risk", ascending=False)
+                ranked = ranked.rename(columns={
+                    "target_sem": "Predicting semester",
+                    "group": "Group",
+                    "risk": "Estimated risk (%)",
+                })
+
+                counts = ranked["Group"].str[0].value_counts()
+                a, b, c = st.columns(3)
+                a.metric("Group A - Doing well", int(counts.get("A", 0)))
+                b.metric("Group B - Needs attention", int(counts.get("B", 0)))
+                c.metric("Group C - Needs support", int(counts.get("C", 0)))
+
+                st.subheader("Students by group")
+                tab_a, tab_b, tab_c = st.tabs(["Group A", "Group B", "Group C"])
+                for tab, letter, label in [
+                    (tab_a, "A", "Doing well"),
+                    (tab_b, "B", "Needs attention"),
+                    (tab_c, "C", "Needs support"),
+                ]:
+                    with tab:
+                        group_df = ranked[ranked["Group"].str.startswith(letter)]
+                        st.write(f"Group {letter} - {label}: {len(group_df)} students")
+                        st.dataframe(group_df, hide_index=True)
+                        st.download_button(
+                            label=f"Download Group {letter} list",
+                            data=group_df.to_csv(index=False).encode("utf-8"),
+                            file_name=f"group_{letter}.csv",
+                            mime="text/csv",
+                            key=f"download_{letter}",
+                        )
+
+                st.subheader("All students ranked by estimated risk")
+                st.dataframe(ranked, hide_index=True)
+                st.caption("Highest risk first. This is an estimate, not a guarantee.")
+
+                st.download_button(
+                    label="Download full risk list",
+                    data=ranked.to_csv(index=False).encode("utf-8"),
+                    file_name="risk_list.csv",
+                    mime="text/csv",
+                    key="download_all",
+                )
 else:
     st.header("Predict")
     st.caption("This is an estimate, not a guarantee.")
