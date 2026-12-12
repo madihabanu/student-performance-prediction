@@ -97,14 +97,54 @@ if page == "Overview":
     .reset_index(name="Count")
 )
 
+    score_map = {"FCD": 3, "FC": 2, "SC": 1, "PASS": 1, "FAIL": 0}
+    label_map = {3: "FCD", 2: "FC", 1: "SC", 0: "Fail"}
+
+    lowest_score = (
+        academic_df.assign(
+            score=academic_df["result"].astype(str).str.strip().str.upper().map(score_map)
+        )
+        .groupby("student_id")["score"]
+        .min()
+    )
+
+    student_counts = (
+        lowest_score.map(label_map)
+        .value_counts()
+        .reindex(["FCD", "FC", "SC", "Fail"], fill_value=0)
+        .rename_axis("Result")
+        .reset_index(name="Students")
+    )
+
+    st.subheader("Students by lowest result")
     st.bar_chart(
-        result_counts,
+        student_counts,
         x="Result",
-        y="Count",
-        x_label="Result Category",
-        y_label="Number of Records"
- )
+        y="Students",
+        x_label="Lowest result in any semester",
+        y_label="Number of Students",
+    )
+    st.caption(
+        f"Each of the {total_students} students is counted once, by their lowest result "
+        "in any semester. A student who failed even one semester is counted under Fail."
+    )
     show_result_legend()
+
+    with st.expander(f"Semester results (all {total_records} records)"):
+        result_counts = (
+            academic_df["result"]
+            .value_counts()
+            .rename_axis("Result")
+            .reset_index(name="Count")
+        )
+        st.bar_chart(
+            result_counts,
+            x="Result",
+            y="Count",
+            x_label="Result Category",
+            y_label="Number of Semester Results",
+        )
+        st.caption("This chart counts semester results. One student has one result per semester.")
 
     st.subheader("Student Academic Records")
 
@@ -267,6 +307,7 @@ elif page == "Batch Prediction":
 
             batch_df["result"] = batch_df["result"].astype(str).str.strip().str.upper()
             score_map = {"FCD": 3, "FC": 2, "SC": 1, "PASS": 1, "FAIL": 0}
+            score_label = {3: "FCD", 2: "FC", 1: "SC", 0: "Fail"}
             batch_df["score"] = batch_df["result"].map(score_map)
 
             rows = []
@@ -310,8 +351,22 @@ elif page == "Batch Prediction":
             else:
                 features_df = features_df.dropna()
 
-                with st.expander("Numbers the model will receive"):
-                    st.dataframe(features_df, hide_index=True)
+                display = features_df.drop(columns=["group"]).copy()
+                display["prev_score"] = display["prev_score"].astype(int).map(score_label)
+                display = display.round(1).rename(columns={
+                    "student_id": "Student ID",
+                    "target_sem": "Semester being predicted",
+                    "n_prev_sems": "Earlier semesters entered",
+                    "prev_pct": "Last semester percentage",
+                    "prev_score": "Last semester result",
+                    "prev_failed_subjects": "Subjects failed last semester",
+                    "avg_prev_pct": "Average percentage",
+                    "min_prev_pct": "Lowest percentage",
+                    "prev_fail_count": "Earlier semesters failed",
+                })
+
+                with st.expander("Details used for the prediction"):
+                    st.dataframe(display, hide_index=True)
 
                 model = load_model()
                 X = features_df[list(model.feature_names_in_)]
@@ -363,12 +418,24 @@ elif page == "Batch Prediction":
                     mime="text/csv",
                     key="download_all",
                 )
+                st.subheader("All students ranked by estimated risk")
+                st.dataframe(ranked, hide_index=True)
+                st.caption("Highest risk first. This is an estimate, not a guarantee.")
+
+                st.download_button(
+                    label="Download full risk list",
+                    data=ranked.to_csv(index=False).encode("utf-8"),
+                    file_name="risk_list.csv",
+                    mime="text/csv",
+                    key="download_all",
+                )
 else:
     st.header("Predict")
     st.caption("This is an estimate, not a guarantee.")
 
     target = st.selectbox("Which semester do you want to predict?", [2, 3, 4, 5, 6, 7, 8])
     st.write(f"Enter the results for semesters 1 to {target - 1}:")
+    show_result_legend()
 
     with st.form("predict_form"):
         results = []
@@ -389,10 +456,9 @@ else:
             min_value=0, max_value=10, value=0, step=1, key="failed_last"
         )
 
-        show_result_legend()
-
         submitted = st.form_submit_button("Predict")
 
+    if submitted:
         last_result = results[-1]
 
         if last_result == "Fail" and last_failed == 0:
@@ -402,8 +468,7 @@ else:
         if last_result != "Fail" and last_failed > 0:
             st.warning("Failed subjects were entered, but the last semester is not marked Fail. A student who fails any subject is marked Fail. Please correct one of them.")
             st.stop()
-            
-    if submitted:
+
         features = {
             "target_sem": target,
             "n_prev_sems": target - 1,
@@ -414,8 +479,23 @@ else:
             "min_prev_pct": min(percentages),
             "prev_fail_count": results.count("Fail"),
         }
-        st.write("Numbers the model will receive:")
-        st.dataframe(pd.DataFrame([features]), hide_index=True)
+
+        readable = {
+            "target_sem": "Semester being predicted",
+            "n_prev_sems": "Earlier semesters entered",
+            "prev_pct": "Last semester percentage",
+            "prev_score": "Last semester result",
+            "prev_failed_subjects": "Subjects failed last semester",
+            "avg_prev_pct": "Average percentage",
+            "min_prev_pct": "Lowest percentage",
+            "prev_fail_count": "Earlier semesters failed",
+        }
+        display = pd.DataFrame([features]).round(1).rename(columns=readable)
+        display["Last semester result"] = results[-1]
+
+        with st.expander("Details used for the prediction"):
+            st.dataframe(display, hide_index=True)
+
         scores = [SCORE[r] for r in results]
         group = get_group(scores)
 
@@ -429,6 +509,7 @@ else:
             st.success("This student is doing well. No special action needed.")
 
         st.caption("Groups are estimates to help teachers give support. They are not a judgment of the student.")
+
         model = load_model()
         X = pd.DataFrame([features])[list(model.feature_names_in_)]
         risk = model.predict_proba(X)[0, 1]
